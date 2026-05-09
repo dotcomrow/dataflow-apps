@@ -13,7 +13,7 @@ spec:
     path: manifests
   destination:
     server: https://kubernetes.default.svc
-    namespace: kafka
+    namespace: dataflow
   syncPolicy:
     automated:
       prune: true

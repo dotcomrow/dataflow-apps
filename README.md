@@ -16,6 +16,6 @@ This repo should only contain Argo CD child `Application`/`ApplicationSet` resou
 
 1. Argo CD deploys this repo (`path: manifests`).
 2. This repo creates/updates child `Application` resources.
-3. Child apps deploy pipeline workloads into `kafka` namespace.
+3. Child apps deploy pipeline workloads into `dataflow` namespace.
 
 This keeps platform runtime (`k8s-kafka`) separate from pipeline workloads.
