@@ -18,7 +18,11 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    managedNamespaceMetadata:
+      annotations:
+        field.cattle.io/projectId: "local:applications"
     syncOptions:
+      - ServerSideApply=true
       - CreateNamespace=true
       - PrunePropagationPolicy=foreground
       - PruneLast=true
