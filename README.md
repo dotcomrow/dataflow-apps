@@ -11,6 +11,7 @@ This repo should only contain Argo CD child `Application`/`ApplicationSet` resou
 ## Current child apps
 
 - `dataflow-example-app` -> `https://github.com/dotcomrow/dataflow-example-app.git` (`prod`, `manifests/`)
+- `dataflow-cms-translation-app` -> `https://github.com/dotcomrow/dataflow-cms-translation-app.git` (`prod`, `manifests/`)
 
 ## Deploy model
 
