@@ -7,7 +7,7 @@ This repo should only contain Argo CD child `Application`/`ApplicationSet` resou
 ## Layout
 
 - `manifests/*.yaml`: child `Application` resources, one per workload repo/app.
-- `infra/nifi/*.yaml`: shared NiFi Registry and external-cluster resources used by workload apps.
+- `infra/nifi/*.yaml`: shared NiFi Registry, Registry bucket bootstrap, and external-cluster resources used by workload apps.
 
 ## Current child apps
 

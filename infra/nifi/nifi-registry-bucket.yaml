@@ -1,0 +1,101 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nifi-registry-bucket-bootstrap
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "56"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nifi-registry-bucket-bootstrap
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap-registry-bucket
+          image: curlimages/curl:8.12.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NIFI_REGISTRY_API
+              value: "http://nifi-registry.dataflow.svc.cluster.local:18080/nifi-registry-api"
+            - name: NIFI_REGISTRY_BUCKET_ID
+              value: "<path:secret/data/k8s-kafka-nifi-registry-bucket-id#value>"
+            - name: NIFI_REGISTRY_BUCKET_NAME
+              value: "dataflow-workloads"
+            - name: NIFI_REGISTRY_BUCKET_DESCRIPTION
+              value: "Shared Registry bucket for dataflow workload flows"
+          command: ["/bin/sh", "-lc"]
+          args:
+            - |
+              set -euo pipefail
+
+              check_http() {
+                local method="$1"
+                local url="$2"
+                local body_file="${3:-}"
+                local status=""
+                if [ -n "${body_file}" ]; then
+                  status="$(curl -sS -o /tmp/resp.json -w "%{http_code}" -X "${method}" \
+                    -H "Content-Type: application/json" "${url}" --data @"${body_file}" || true)"
+                else
+                  status="$(curl -sS -o /tmp/resp.json -w "%{http_code}" -X "${method}" "${url}" || true)"
+                fi
+                echo "${status}"
+              }
+
+              cat > /tmp/bucket.json <<EOF
+              {
+                "identifier": "${NIFI_REGISTRY_BUCKET_ID}",
+                "name": "${NIFI_REGISTRY_BUCKET_NAME}",
+                "description": "${NIFI_REGISTRY_BUCKET_DESCRIPTION}",
+                "allowBundleRedeploy": false,
+                "allowPublicRead": false,
+                "revision": {"version": 0}
+              }
+              EOF
+
+              echo "Waiting for NiFi Registry API..."
+              ready="false"
+              for _ in $(seq 1 120); do
+                code="$(check_http GET "${NIFI_REGISTRY_API}/buckets")"
+                if [ "${code}" = "200" ]; then
+                  ready="true"
+                  break
+                fi
+                sleep 2
+              done
+              if [ "${ready}" != "true" ]; then
+                echo "NiFi Registry API is not ready."
+                cat /tmp/resp.json || true
+                exit 1
+              fi
+
+              code="$(check_http GET "${NIFI_REGISTRY_API}/buckets/${NIFI_REGISTRY_BUCKET_ID}")"
+              if [ "${code}" = "404" ]; then
+                code="$(check_http POST "${NIFI_REGISTRY_API}/buckets" /tmp/bucket.json)"
+                if [ "${code}" != "200" ] && [ "${code}" != "201" ] && [ "${code}" != "409" ]; then
+                  echo "Failed creating Registry bucket: HTTP ${code}"
+                  cat /tmp/resp.json || true
+                  exit 1
+                fi
+              elif [ "${code}" != "200" ]; then
+                echo "Unexpected response checking Registry bucket: HTTP ${code}"
+                cat /tmp/resp.json || true
+                exit 1
+              fi
+
+              code="$(check_http PUT "${NIFI_REGISTRY_API}/buckets/${NIFI_REGISTRY_BUCKET_ID}" /tmp/bucket.json)"
+              if [ "${code}" != "200" ]; then
+                echo "Failed updating Registry bucket metadata: HTTP ${code}"
+                cat /tmp/resp.json || true
+                exit 1
+              fi
+
+              echo "NiFi Registry bucket is ready: ${NIFI_REGISTRY_BUCKET_NAME}"
