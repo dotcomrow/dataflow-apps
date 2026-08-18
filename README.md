@@ -10,7 +10,6 @@ This repo should only contain Argo CD child `Application`/`ApplicationSet` resou
 
 ## Current child apps
 
-- `dataflow-example-app` -> `https://github.com/dotcomrow/dataflow-example-app.git` (`prod`, `manifests/`)
 - `dataflow-cms-translation-app` -> `https://github.com/dotcomrow/dataflow-cms-translation-app.git` (`prod`, `manifests/`)
 - `dataflow-platform-deploy-app` -> `https://github.com/dotcomrow/dataflow-platform-deploy-app.git` (`prod`, `manifests/`)
 - `dataflow-notification-app` -> `https://github.com/dotcomrow/dataflow-notification-app.git` (`prod`, `manifests/`)
