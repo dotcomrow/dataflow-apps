@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nifi-root-process-group-reconciler
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "62"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nifi-root-process-group-reconciler
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "62"
+rules:
+  - apiGroups: ["nifi.konpyutaika.com"]
+    resources: ["nificlusters"]
+    resourceNames: ["nifi-external"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nifi-root-process-group-reconciler
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "62"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nifi-root-process-group-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: nifi-root-process-group-reconciler
+    namespace: dataflow
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nifi-root-process-group-reconciler
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nifi-root-process-group-reconciler
+    spec:
+      restartPolicy: Never
+      serviceAccountName: nifi-root-process-group-reconciler
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reconcile
+          image: curlimages/curl:8.11.1
+          command: ["sh", "-ec"]
+          args:
+            - |
+              nifi_url="https://nifi.kafka.svc.cluster.local:8443/nifi-api/process-groups/root"
+              root_id=""
+              attempt=1
+
+              while [ "$attempt" -le 60 ]; do
+                response="$(curl --fail --silent --show-error \
+                  --cert /tls/tls.crt \
+                  --key /tls/tls.key \
+                  --cacert /tls/ca.crt \
+                  "$nifi_url" || true)"
+                root_id="$(printf '%s' "$response" | awk -F'"id":"' 'NF > 1 {split($2, value, "\""); print value[1]; exit}')"
+                if [ -n "$root_id" ]; then
+                  break
+                fi
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+
+              if [ -z "$root_id" ]; then
+                echo "Unable to discover the NiFi root process-group ID" >&2
+                exit 1
+              fi
+
+              api_server="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}"
+              token="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+              patch="{\"spec\":{\"rootProcessGroupId\":\"${root_id}\"}}"
+
+              curl --fail --silent --show-error \
+                --request PATCH \
+                --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+                --header "Authorization: Bearer ${token}" \
+                --header "Content-Type: application/merge-patch+json" \
+                --data "$patch" \
+                "${api_server}/apis/nifi.konpyutaika.com/v1/namespaces/dataflow/nificlusters/nifi-external" \
+                >/dev/null
+
+              echo "Configured nifi-external rootProcessGroupId=${root_id}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            runAsUser: 100
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: client-tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: client-tls
+          secret:
+            secretName: nifi-external-cluster-tls-auth

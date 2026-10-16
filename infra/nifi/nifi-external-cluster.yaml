@@ -24,6 +24,8 @@ metadata:
 spec:
   type: external
   clientType: tls
+  # The PostSync reconciler replaces this API alias with NiFi's generated root
+  # process-group UUID. Argo ignores that discovered field after initial create.
   rootProcessGroupId: "root"
   nifiURI: "nifi.kafka.svc.cluster.local:8443"
   nodeURITemplate: "nifi-%d.nifi-hs.kafka.svc.cluster.local:8443"

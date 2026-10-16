@@ -16,6 +16,13 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: dataflow
+  ignoreDifferences:
+    - group: nifi.konpyutaika.com
+      kind: NifiCluster
+      name: nifi-external
+      namespace: dataflow
+      jsonPointers:
+        - /spec/rootProcessGroupId
   syncPolicy:
     automated:
       prune: true
@@ -28,6 +35,7 @@ spec:
       - CreateNamespace=true
       - PrunePropagationPolicy=foreground
       - PruneLast=true
+      - RespectIgnoreDifferences=true
     retry:
       limit: 5
       backoff:
