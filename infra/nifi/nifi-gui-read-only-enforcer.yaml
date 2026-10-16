@@ -1,0 +1,182 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nifi-gui-read-only-enforcer
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "63"
+data:
+  enforce.py: |
+    import json
+    import os
+    import ssl
+    import time
+    import urllib.error
+    import urllib.request
+
+    API = os.environ.get(
+        "NIFI_API",
+        "https://nifi.kafka.svc.cluster.local:8443/nifi-api",
+    ).rstrip("/")
+    GROUP = os.environ.get(
+        "NIFI_GUI_READ_ONLY_GROUP",
+        "platform_batch_internal_ui_user",
+    )
+    TLS_DIR = os.environ.get("NIFI_TLS_DIR", "/tls")
+
+    context = ssl.create_default_context(cafile=f"{TLS_DIR}/ca.crt")
+    with open(f"{TLS_DIR}/password", encoding="utf-8") as password_file:
+        password = password_file.read().strip()
+    context.load_cert_chain(
+        f"{TLS_DIR}/tls.crt",
+        f"{TLS_DIR}/tls.key",
+        password=password,
+    )
+
+    def api(method, path, payload=None, timeout=30):
+        data = None
+        headers = {"Accept": "application/json"}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            f"{API}{path}", data=data, headers=headers, method=method
+        )
+        with urllib.request.urlopen(request, context=context, timeout=timeout) as response:
+            body = response.read()
+        return json.loads(body) if body else {}
+
+    target = None
+    for attempt in range(60):
+        try:
+            groups = api("GET", "/tenants/user-groups").get("userGroups", [])
+            target = next(
+                (
+                    group
+                    for group in groups
+                    if group.get("component", {}).get("identity") == GROUP
+                ),
+                None,
+            )
+            if target is not None:
+                break
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(5)
+
+    if target is None:
+        raise RuntimeError(f"NiFi GUI group was not found: {GROUP}")
+
+    group_id = target["component"]["id"]
+    group = api("GET", f"/tenants/user-groups/{group_id}")
+    policy_refs = group.get("component", {}).get("accessPolicies", [])
+    removed = 0
+
+    for policy_ref in policy_refs:
+        policy_id = policy_ref["id"]
+        entity = api("GET", f"/policies/{policy_id}")
+        component = entity.get("component", {})
+        if component.get("action", "").lower() != "write":
+            continue
+
+        assigned_groups = component.get("userGroups", [])
+        retained_groups = [
+            assigned_group
+            for assigned_group in assigned_groups
+            if assigned_group.get("id") != group_id
+        ]
+        if len(retained_groups) == len(assigned_groups):
+            continue
+
+        component["userGroups"] = retained_groups
+        payload = {
+            "revision": entity["revision"],
+            "id": entity.get("id", policy_id),
+            "component": component,
+            "disconnectedNodeAcknowledged": False,
+        }
+        api("PUT", f"/policies/{policy_id}", payload)
+        removed += 1
+
+    group = api("GET", f"/tenants/user-groups/{group_id}")
+    remaining_write = 0
+    for policy_ref in group.get("component", {}).get("accessPolicies", []):
+        policy = api("GET", f"/policies/{policy_ref['id']}")
+        if policy.get("component", {}).get("action", "").lower() == "write":
+            remaining_write += 1
+
+    if remaining_write:
+        raise RuntimeError(
+            f"NiFi GUI group still has {remaining_write} write policy assignments"
+        )
+
+    print(
+        f"NiFi GUI group {GROUP} is read-only; "
+        f"removed_write_policies={removed} remaining_write_policies=0"
+    )
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nifi-gui-read-only-enforcer
+  namespace: dataflow
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nifi-gui-read-only-enforcer
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: enforce
+          image: python:3.11-slim
+          command: ["python", "/enforcer/enforce.py"]
+          env:
+            - name: NIFI_API
+              value: "https://nifi.kafka.svc.cluster.local:8443/nifi-api"
+            - name: NIFI_GUI_READ_ONLY_GROUP
+              value: "platform_batch_internal_ui_user"
+            - name: NIFI_TLS_DIR
+              value: "/tls"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 24Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: script
+              mountPath: /enforcer
+              readOnly: true
+            - name: client-tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: nifi-gui-read-only-enforcer
+            defaultMode: 0555
+        - name: client-tls
+          secret:
+            secretName: nifi-external-cluster-tls-auth
