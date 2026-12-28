@@ -23,3 +23,9 @@ This repo should only contain Argo CD child `Application`/`ApplicationSet` resou
 3. Child apps deploy pipeline workloads into `dataflow` namespace.
 
 This keeps platform runtime (`k8s-kafka`) separate from pipeline workloads.
+
+## License
+
+Original work in this repository is licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+Third-party materials and files with separate license notices retain their own terms.
